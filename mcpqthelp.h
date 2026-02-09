@@ -176,7 +176,11 @@ public:
         const auto searchResults = m_searchEngine->searchResults(0, count);
         QString output;
         for (const auto &sr : searchResults) {
-            output += sr.title() + u'\n' + sr.url().toString();
+            QUrl url = sr.url();
+            const QString fragment = findFragment(url, query);
+            if (!fragment.isEmpty())
+                url.setFragment(fragment);
+            output += sr.title() + u'\n' + url.toString();
             if (!sr.snippet().isEmpty())
                 output += u'\n' + sr.snippet();
             output += u"\n\n"_s;
@@ -187,6 +191,53 @@ public:
     }
 
 private:
+    QString findFragment(const QUrl &url, const QString &query) const {
+        const QByteArray data = m_helpEngine->fileData(url);
+        if (data.isEmpty())
+            return {};
+
+        const QString html = QString::fromUtf8(data);
+
+        // Find query text position in HTML (case-insensitive)
+        int pos = html.indexOf(query, 0, Qt::CaseInsensitive);
+        if (pos < 0) {
+            // Try individual words, longest first
+            auto words = query.split(u' ', Qt::SkipEmptyParts);
+            std::sort(words.begin(), words.end(), [](const auto &a, const auto &b) {
+                return a.size() > b.size();
+            });
+            for (const auto &word : words) {
+                if (word.size() < 3)
+                    continue;
+                pos = html.indexOf(word, 0, Qt::CaseInsensitive);
+                if (pos >= 0)
+                    break;
+            }
+        }
+        if (pos < 0)
+            return {};
+
+        // Find the <!-- $$$ marker before this position
+        const int sectionStart = html.lastIndexOf(u"<!-- $$$"_s, pos);
+        if (sectionStart < 0)
+            return {};
+
+        // Find the closest id="..." before the match position, within the section
+        static const QRegularExpression idRe(u"id=\"([^\"]+)\""_s);
+        auto it = idRe.globalMatch(html, sectionStart);
+        QString bestId;
+        while (it.hasNext()) {
+            auto match = it.next();
+            if (match.capturedStart() > pos)
+                break;
+            bestId = match.captured(1);
+        }
+        if (!bestId.isEmpty())
+            return bestId;
+
+        return {};
+    }
+
     static QString extractSection(const QString &html, const QString &fragment) {
         // Find element with id="fragment"
         const QString idAttr = u"id=\""_s + fragment + u"\""_s;
