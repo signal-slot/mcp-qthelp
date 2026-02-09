@@ -142,10 +142,23 @@ public:
     }
 
     Q_INVOKABLE QString read(const QString &url) {
-        const QByteArray data = m_helpEngine->fileData(QUrl(url));
+        QUrl qurl(url);
+        const QString fragment = qurl.fragment();
+        qurl.setFragment(QString());
+
+        const QByteArray data = m_helpEngine->fileData(qurl);
         if (data.isEmpty())
             return u"No content found for: "_s + url;
-        return htmlToPlainText(QString::fromUtf8(data));
+
+        QString html = QString::fromUtf8(data);
+
+        if (!fragment.isEmpty()) {
+            const QString section = extractSection(html, fragment);
+            if (!section.isEmpty())
+                html = section;
+        }
+
+        return htmlToPlainText(html);
     }
 
     Q_INVOKABLE QString search(const QString &query, int limit = 20) {
@@ -174,6 +187,30 @@ public:
     }
 
 private:
+    static QString extractSection(const QString &html, const QString &fragment) {
+        // Find element with id="fragment"
+        const QString idAttr = u"id=\""_s + fragment + u"\""_s;
+        const int idPos = html.indexOf(idAttr);
+        if (idPos < 0)
+            return {};
+
+        // Search backward for nearest <!-- $$$ marker
+        const int startMarker = html.lastIndexOf(u"<!-- $$$"_s, idPos);
+        if (startMarker < 0)
+            return {};
+
+        // Search forward for nearest <!-- @@@ marker
+        const int endMarkerStart = html.indexOf(u"<!-- @@@"_s, idPos);
+        if (endMarkerStart < 0)
+            return html.mid(startMarker);
+
+        const int endMarkerEnd = html.indexOf(u"-->"_s, endMarkerStart);
+        if (endMarkerEnd < 0)
+            return html.mid(startMarker);
+
+        return html.mid(startMarker, endMarkerEnd + 3 - startMarker);
+    }
+
     static QString htmlToPlainText(const QString &html) {
         QString result = html;
 
